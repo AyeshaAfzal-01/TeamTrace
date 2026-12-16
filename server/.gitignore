@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+
+.google-tokens.json
+sync-data.json
+
+node_modules/

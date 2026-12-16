@@ -1,50 +1,91 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import {TEAMS} from './data.js';
-import {report} from './report.js';
+import { TEAMS } from './data.js';
+import { report } from './report.js';
+import googleRoutes from './routes/googleRoutes.js';
 
-const app=express();
-app.use(cors(),express.json());
-const disputes=[], reviews={};
-const find=id=>TEAMS.find(t=>t.id===id);
+const app = express();
+const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+app.use(cors({ origin: frontendUrl }));
+app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/teams',(_,res)=>res.json(TEAMS.map(t=>({
-  id:t.id,name:t.name,proj:t.proj,sync:t.sync,members:t.m.length,
-  openDisputes:disputes.filter(d=>d.team===t.id&&!d.done).length,
-  reviewed:!!reviews[t.id]?.reviewed}))));
+const disputes = [];
+const reviews = {};
+const find = id => TEAMS.find(team => team.id === id);
 
-app.get('/api/teams/:id',(req,res)=>{
-  const t=find(req.params.id); if(!t) return res.status(404).json({error:'Team not found'});
-  res.json({id:t.id,name:t.name,proj:t.proj,sync:t.sync,...report(t),events:t.ev,
-    disputes:disputes.filter(d=>d.team===t.id),review:reviews[t.id]||{notes:'',reviewed:false}});
+app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'TeamTrace API' }));
+app.use('/api/google', googleRoutes);
+
+app.get('/api/teams', (_req, res) => res.json(TEAMS.map(team => ({
+  id: team.id,
+  name: team.name,
+  proj: team.proj,
+  sync: team.sync,
+  googleSync: team.googleSync || { status: team.googleDocId ? 'pending' : 'not_configured' },
+  members: team.m.length,
+  openDisputes: disputes.filter(dispute => dispute.team === team.id && !dispute.done).length,
+  reviewed: !!reviews[team.id]?.reviewed
+}))));
+
+app.get('/api/teams/:id', (req, res) => {
+  const team = find(req.params.id);
+  if (!team) return res.status(404).json({ error: 'Team not found' });
+  res.json({
+    id: team.id,
+    name: team.name,
+    proj: team.proj,
+    sync: team.sync,
+    googleDocId: team.googleDocId || null,
+    googleSync: team.googleSync || { status: team.googleDocId ? 'pending' : 'not_configured' },
+    ...report(team),
+    events: team.ev,
+    disputes: disputes.filter(dispute => dispute.team === team.id),
+    review: reviews[team.id] || { notes: '', reviewed: false }
+  });
 });
 
-app.post('/api/disputes',(req,res)=>{
-  const {eventId,reason}=req.body;
-  const t=TEAMS.find(t=>t.ev.some(e=>e.id===eventId)); if(!t) return res.status(404).json({error:'Event not found'});
-  const e=t.ev.find(e=>e.id===eventId); e.disp=1;
-  const d={id:Date.now(),eventId,team:t.id,who:e.who,text:e.text,reason,done:''};
-  disputes.push(d); res.json(d);
+app.post('/api/disputes', (req, res) => {
+  const { eventId, reason } = req.body;
+  const team = TEAMS.find(item => item.ev.some(event => event.id === eventId));
+  if (!team) return res.status(404).json({ error: 'Event not found' });
+  const event = team.ev.find(item => item.id === eventId);
+  event.disp = 1;
+  const dispute = { id: Date.now(), eventId, team: team.id, who: event.who, text: event.text, reason, done: '' };
+  disputes.push(dispute);
+  res.json(dispute);
 });
 
-app.post('/api/disputes/:id/resolve',(req,res)=>{
-  const d=disputes.find(d=>d.id==req.params.id); if(!d) return res.status(404).json({error:'Request not found'});
-  const e=find(d.team).ev.find(e=>e.id===d.eventId);
-  e.disp=0; if(req.body.remove) e.void=1;
-  d.done=req.body.remove?'Record removed':'Record kept'; res.json(d);
+app.post('/api/disputes/:id/resolve', (req, res) => {
+  const dispute = disputes.find(item => item.id == req.params.id);
+  if (!dispute) return res.status(404).json({ error: 'Request not found' });
+  const team = find(dispute.team);
+  const event = team?.ev.find(item => item.id === dispute.eventId);
+  if (!event) return res.status(404).json({ error: 'Event not found' });
+  event.disp = 0;
+  if (req.body.remove) event.void = 1;
+  dispute.done = req.body.remove ? 'Record removed' : 'Record kept';
+  res.json(dispute);
 });
 
-app.post('/api/teams/:id/feedback',(req,res)=>{
-  const t=find(req.params.id); if(!t) return res.status(404).json({error:'Team not found'});
-  for(const [name,{score,tags=[]}] of Object.entries(req.body.ratings)){
-    const p=t.peer[name]; if(!p||!score) continue;
-    p.sum+=score; p.n++; tags.forEach(g=>p.tags.includes(g)||p.tags.push(g));
+app.post('/api/teams/:id/feedback', (req, res) => {
+  const team = find(req.params.id);
+  if (!team) return res.status(404).json({ error: 'Team not found' });
+  for (const [name, { score, tags = [] }] of Object.entries(req.body.ratings || {})) {
+    const peer = team.peer[name];
+    if (!peer || !score) continue;
+    peer.sum += score;
+    peer.n++;
+    tags.forEach(tag => peer.tags.includes(tag) || peer.tags.push(tag));
   }
-  res.json({ok:true});
+  res.json({ ok: true });
 });
 
-app.put('/api/teams/:id/review',(req,res)=>{
-  reviews[req.params.id]={...reviews[req.params.id],...req.body}; res.json(reviews[req.params.id]);
+app.put('/api/teams/:id/review', (req, res) => {
+  if (!find(req.params.id)) return res.status(404).json({ error: 'Team not found' });
+  reviews[req.params.id] = { ...reviews[req.params.id], ...req.body };
+  res.json(reviews[req.params.id]);
 });
 
-app.listen(4000,()=>console.log('TeamTrace API on http://localhost:4000'));
+const port = Number(process.env.PORT || 4000);
+app.listen(port, () => console.log(`TeamTrace API running at http://localhost:${port}`));

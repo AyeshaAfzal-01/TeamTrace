@@ -53,3 +53,12 @@ textarea,select{width:100%;border:1px solid var(--ln);border-radius:8px;padding:
 .sp>*+*{margin-top:12px}
 
 .big{font:700 22px 'Bricolage Grotesque',sans-serif}
+
+.header-actions{gap:10px}
+.google-connect{display:inline-flex;align-items:center;border:1px solid var(--ac);background:var(--ac);color:#fff;text-decoration:none;border-radius:8px;padding:7px 12px;font-weight:600}
+.google-connect:hover{filter:brightness(.94)}
+.google-sync-panel{display:grid;gap:10px}
+.google-sync-panel input{width:100%;border:1px solid var(--ln);border-radius:8px;padding:9px 10px;background:var(--bg);color:var(--ink);font:inherit}
+.google-sync-panel input:focus{outline:2px solid var(--ac);outline-offset:2px}
+button:disabled{opacity:.6;cursor:wait}
+@media(max-width:700px){header{align-items:flex-start}.header-actions{width:100%;justify-content:flex-start}.seg{max-width:100%}.seg button{padding:7px 8px}}
